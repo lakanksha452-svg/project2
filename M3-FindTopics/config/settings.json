@@ -1,0 +1,13 @@
+{
+  "default_model": "small",
+  "default_language": "auto",
+  "gpu_requested": true,
+  "max_video_count": 20,
+  "max_video_duration_minutes": 240,
+  "output_formats": [
+    "txt",
+    "srt",
+    "vtt",
+    "json"
+  ]
+}
