@@ -1,3 +1,4 @@
+
 name: M3 - YouTube Transcription
 
 on:
@@ -34,6 +35,9 @@ jobs:
     name: Transcribe YouTube videos
     runs-on: ubuntu-latest
     timeout-minutes: 100
+    defaults:
+      run:
+        working-directory: M3-FindTopics
 
     steps:
       - name: Check out repository
@@ -71,6 +75,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: M3-Transcription-${{ github.run_id }}
-          path: artifacts/
+          path: M3-FindTopics/artifacts/
           if-no-files-found: warn
           retention-days: 14
