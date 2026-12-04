@@ -7,3 +7,8 @@ kaggle.json
 artifacts/
 _work/
 .DS_Store
+
+# Sensitive YouTube authentication files
+cookies.txt
+yt_cookies.txt
+*cookies*.txt
