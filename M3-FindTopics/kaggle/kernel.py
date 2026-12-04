@@ -288,6 +288,41 @@ def prepare_cookies_file() -> Path | None:
     return TEMP_COOKIES_FILE
 
 
+def youtube_download_error_message(
+    exc: Exception,
+    cookie_path: Path | None
+) -> str | None:
+
+    message = str(exc)
+    lowered = message.lower()
+
+    if "private video" in lowered:
+
+        if cookie_path:
+
+            return (
+                "YouTube denied access to this private video. "
+                "Confirm the cookies belong to an account that has "
+                "permission to view it and are in Netscape cookies.txt format."
+            )
+
+        return (
+            "This is a private YouTube video. Add a valid cookies.txt "
+            "from an account that has permission to view it as the "
+            "YT_COOKIES_B64 GitHub Actions secret."
+        )
+
+    if "confirm" in lowered and "bot" in lowered:
+
+        return (
+            "YouTube rejected the request with a bot verification "
+            "challenge. Use an authorized audio source if the request "
+            "remains blocked."
+        )
+
+    return None
+
+
 # ==========================================================
 # 9. TRANSCRIBE ONE VIDEO
 # ==========================================================
@@ -393,16 +428,14 @@ def transcribe_one(
 
             except yt_dlp.utils.DownloadError as exc:
 
-                message = str(exc)
+                friendly_message = youtube_download_error_message(
+                    exc,
+                    cookie_path
+                )
 
-                if "confirm" in message.lower() and \
-                        "bot" in message.lower():
-
+                if friendly_message:
                     raise RuntimeError(
-                        "YouTube rejected the request with "
-                        "a bot verification challenge. "
-                        "Use an authorized audio source "
-                        "if the request remains blocked."
+                        friendly_message
                     ) from exc
 
                 raise
@@ -422,10 +455,26 @@ def transcribe_one(
                 flush=True
             )
 
-            video_info = ydl.extract_info(
-                url,
-                download=True
-            ) or {}
+            try:
+
+                video_info = ydl.extract_info(
+                    url,
+                    download=True
+                ) or {}
+
+            except yt_dlp.utils.DownloadError as exc:
+
+                friendly_message = youtube_download_error_message(
+                    exc,
+                    cookie_path
+                )
+
+                if friendly_message:
+                    raise RuntimeError(
+                        friendly_message
+                    ) from exc
+
+                raise
 
             title = (
                 video_info.get("title")

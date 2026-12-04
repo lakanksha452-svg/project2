@@ -672,6 +672,7 @@ WHISPER_MODEL
 KAGGLE_USERNAME
 KAGGLE_KEY
 KAGGLE_API_TOKEN
+YT_COOKIES_B64
 
 KAGGLE_DATASET_SLUG
 KAGGLE_KERNEL_SLUG
@@ -692,10 +693,39 @@ Configure:
 | `KAGGLE_USERNAME` | Kaggle account username |
 | `KAGGLE_KEY` | Kaggle API key |
 | `KAGGLE_API_TOKEN` | Alternative Kaggle API authentication |
+| `YT_COOKIES_B64` | Optional base64-encoded Netscape `cookies.txt` for videos the signed-in account can access |
 
 Do not commit API credentials to GitHub.
 
 The `KAGGLE_API_TOKEN` is optional when using `KAGGLE_KEY`.
+
+### Processing Private Videos
+
+The worker supports private videos only when the supplied YouTube account has
+permission to view them. To enable it:
+
+1. Sign in to YouTube with an account that can watch the video and export its
+   cookies in Netscape `cookies.txt` format. Do not provide your Google
+   password or an account token directly.
+2. Base64-encode the file locally, for example:
+
+   ```bash
+   python -c "import base64; print(base64.b64encode(open('cookies.txt','rb').read()).decode())"
+   ```
+
+3. Add the result as the GitHub Actions secret `YT_COOKIES_B64`.
+4. Run the workflow with the private video's URL as usual.
+
+The cookies are highly sensitive session credentials. The current orchestrator
+uploads `cookies.txt` as part of the private Kaggle request dataset; Kaggle
+dataset versions may retain that file after a run. Use a dedicated account
+with access only to the videos you need, keep the dataset private, and revoke
+the session cookies when you are finished. Do not use this workflow if that
+retention is unacceptable.
+
+Cookies cannot grant access the account does not already have. This does not
+bypass private-video permissions, DRM, membership restrictions, or other
+YouTube access controls.
 
 ### GitHub Repository Variables
 
