@@ -378,11 +378,10 @@ def transcribe_one(
 
     # Remove incomplete files from previous attempts.
 
-    for old_file in AUDIO_DIR.glob(f"video_{index}.*"):
-
-        if old_file.is_file():
-
-            old_file.unlink(missing_ok=True)
+    if local_audio_path is None:
+        for old_file in AUDIO_DIR.glob(f"video_{index}.*"):
+            if old_file.is_file():
+                old_file.unlink(missing_ok=True)
 
     # ------------------------------------------------------
     # yt-dlp configuration
@@ -440,7 +439,37 @@ def transcribe_one(
             audio_path = local_audio_path
             title = audio_path.stem
             video_id = f"audio_{index}"
-            duration = None
+            probe = subprocess.run(
+                [
+                    "ffprobe",
+                    "-v", "error",
+                    "-select_streams", "a:0",
+                    "-show_entries", "stream=codec_type:format=duration",
+                    "-of", "json",
+                    str(audio_path)
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=60
+            )
+
+            metadata = json.loads(probe.stdout)
+
+            if not metadata.get("streams"):
+                raise ValueError("No audio stream found.")
+
+            duration = float(metadata["format"]["duration"])
+
+            if not 0 < duration <= 4 * 60 * 60:
+                raise ValueError(
+                    "Invalid duration or audio exceeds the four-hour limit."
+                )
+
+            print(
+                f"Audio duration: {duration:.2f} seconds",
+                flush=True
+            )
 
             print(
                 "Using direct audio file.",
@@ -795,11 +824,10 @@ def transcribe_one(
 
         # Remove downloaded audio and partial files.
 
-        for path in AUDIO_DIR.glob(f"video_{index}.*"):
-
-            if path.is_file():
-
-                path.unlink(missing_ok=True)
+        if local_audio_path is None:
+            for path in AUDIO_DIR.glob(f"video_{index}.*"):
+                if path.is_file():
+                    path.unlink(missing_ok=True)
 
 
 # ==========================================================
