@@ -38,6 +38,17 @@ INPUT_DIR = (
 REQUESTS_FILE = INPUT_DIR / "requests.csv"
 CONFIG_FILE = INPUT_DIR / "transcription-config.json"
 COOKIES_INPUT_FILE = INPUT_DIR / "cookies.txt"
+# Direct audio input configuration
+AUDIO_INPUT_DIR = INPUT_DIR / "audio"
+
+SUPPORTED_AUDIO_FORMATS = {
+    ".mp3",
+    ".wav",
+    ".m4a",
+    ".flac",
+    ".ogg",
+    ".webm"
+}
 
 TEMP_COOKIES_FILE = (
     Path(tempfile.gettempdir()) / "yt_cookies.txt"
@@ -172,7 +183,13 @@ def safe_name(value: str) -> str:
 
     return value[:100] or "youtube_video"
 
+def valid_audio_file(audio_path: Path) -> bool:
 
+    return (
+        audio_path.is_file()
+        and audio_path.suffix.lower() in SUPPORTED_AUDIO_FORMATS
+        and audio_path.stat().st_size > 0
+    )
 # ==========================================================
 # 6. TIMESTAMP CONVERSION
 # ==========================================================
@@ -327,20 +344,27 @@ def youtube_download_error_message(
 # 9. TRANSCRIBE ONE VIDEO
 # ==========================================================
 
+
 def transcribe_one(
     model,
     url: str,
     index: int,
-    cookie_path: Path | None = None
+    cookie_path: Path | None = None,
+    local_audio_path: Path | None = None
 ):
 
     import yt_dlp
 
-    if not valid_youtube_url(url):
-
-        raise ValueError(
-            "URL is not a supported YouTube URL."
-        )
+    if local_audio_path is None:
+        if not valid_youtube_url(url):
+            raise ValueError(
+                "URL is not a supported YouTube URL."
+            )
+    else:
+        if not valid_audio_file(local_audio_path):
+            raise ValueError(
+                "Invalid or unsupported audio file."
+            )
 
     AUDIO_DIR.mkdir(
         parents=True,
@@ -412,141 +436,152 @@ def transcribe_one(
         # Fetch video metadata and download audio
         # --------------------------------------------------
 
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        if local_audio_path is not None:
+            audio_path = local_audio_path
+            title = audio_path.stem
+            video_id = f"audio_{index}"
+            duration = None
 
             print(
-                f"Fetching video metadata: {url}",
+                "Using direct audio file.",
                 flush=True
             )
+        else:
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
 
-            try:
-
-                meta = ydl.extract_info(
-                    url,
-                    download=False
-                ) or {}
-
-            except yt_dlp.utils.DownloadError as exc:
-
-                friendly_message = youtube_download_error_message(
-                    exc,
-                    cookie_path
+                print(
+                    f"Fetching video metadata: {url}",
+                    flush=True
                 )
 
-                if friendly_message:
-                    raise RuntimeError(
-                        friendly_message
-                    ) from exc
+                try:
 
-                raise
+                    meta = ydl.extract_info(
+                        url,
+                        download=False
+                    ) or {}
 
-            duration = meta.get("duration")
+                except yt_dlp.utils.DownloadError as exc:
 
-            # Maximum supported duration: 4 hours.
-
-            if duration and duration > 4 * 60 * 60:
-
-                raise ValueError(
-                    "Video exceeds the four-hour limit."
-                )
-
-            print(
-                "Downloading audio...",
-                flush=True
-            )
-
-            try:
-
-                video_info = ydl.extract_info(
-                    url,
-                    download=True
-                ) or {}
-
-            except yt_dlp.utils.DownloadError as exc:
-
-                friendly_message = youtube_download_error_message(
-                    exc,
-                    cookie_path
-                )
-
-                if friendly_message:
-                    raise RuntimeError(
-                        friendly_message
-                    ) from exc
-
-                raise
-
-            title = (
-                video_info.get("title")
-                or meta.get("title")
-                or f"video_{index}"
-            )
-
-            video_id = (
-                video_info.get("id")
-                or meta.get("id")
-                or f"video_{index}"
-            )
-
-            duration = (
-                video_info.get("duration")
-                or duration
-            )
-
-            # Find the downloaded audio file.
-
-            candidates = []
-
-            for item in video_info.get(
-                "requested_downloads", []
-            ) or []:
-
-                filepath = item.get("filepath")
-
-                if filepath:
-
-                    candidate = Path(filepath)
-
-                    if candidate.is_file():
-
-                        candidates.append(candidate)
-
-            if not candidates:
-
-                candidates = [
-
-                    path
-
-                    for path in AUDIO_DIR.glob(
-                        f"video_{index}.*"
+                    friendly_message = youtube_download_error_message(
+                        exc,
+                        cookie_path
                     )
 
-                    if path.is_file()
+                    if friendly_message:
+                        raise RuntimeError(
+                            friendly_message
+                        ) from exc
 
-                    and path.suffix not in {
-                        ".part",
-                        ".ytdl",
-                        ".tmp"
-                    }
+                    raise
 
-                ]
+                duration = meta.get("duration")
 
-            if not candidates:
+                # Maximum supported duration: 4 hours.
 
-                raise FileNotFoundError(
-                    "Downloaded audio file was not found."
+                if duration and duration > 4 * 60 * 60:
+
+                    raise ValueError(
+                        "Video exceeds the four-hour limit."
+                    )
+
+                print(
+                    "Downloading audio...",
+                    flush=True
                 )
 
-            audio_path = candidates[0]
+                try:
 
-            if audio_path.stat().st_size == 0:
+                    video_info = ydl.extract_info(
+                        url,
+                        download=True
+                    ) or {}
 
-                raise ValueError(
-                    "Downloaded audio file is empty."
+                except yt_dlp.utils.DownloadError as exc:
+
+                    friendly_message = youtube_download_error_message(
+                        exc,
+                        cookie_path
+                    )
+
+                    if friendly_message:
+                        raise RuntimeError(
+                            friendly_message
+                        ) from exc
+
+                    raise
+
+                title = (
+                    video_info.get("title")
+                    or meta.get("title")
+                    or f"video_{index}"
                 )
+
+                video_id = (
+                    video_info.get("id")
+                    or meta.get("id")
+                    or f"video_{index}"
+                )
+
+                duration = (
+                    video_info.get("duration")
+                    or duration
+                )
+
+                # Find the downloaded audio file.
+
+                candidates = []
+
+                for item in video_info.get(
+                    "requested_downloads", []
+                ) or []:
+
+                    filepath = item.get("filepath")
+
+                    if filepath:
+
+                        candidate = Path(filepath)
+
+                        if candidate.is_file():
+
+                            candidates.append(candidate)
+
+                if not candidates:
+
+                    candidates = [
+
+                        path
+
+                        for path in AUDIO_DIR.glob(
+                            f"video_{index}.*"
+                        )
+
+                        if path.is_file()
+
+                        and path.suffix not in {
+                            ".part",
+                            ".ytdl",
+                            ".tmp"
+                        }
+
+                    ]
+
+                if not candidates:
+
+                    raise FileNotFoundError(
+                        "Downloaded audio file was not found."
+                    )
+
+                audio_path = candidates[0]
+
+                if audio_path.stat().st_size == 0:
+
+                    raise ValueError(
+                        "Downloaded audio file is empty."
+                    )
 
         print(
-            f"Audio downloaded: {audio_path.name}",
+            f"Audio ready: {audio_path.name}",
             flush=True
         )
 
@@ -771,156 +806,122 @@ def transcribe_one(
 # 10. MAIN FUNCTION
 # ==========================================================
 
+
 def main():
 
     global MODEL_NAME
 
-    print(
-        "Starting YouTube transcription worker...",
-        flush=True
-    )
+    print("Starting transcription worker...", flush=True)
 
     install_dependencies()
 
-    print(
-        f"Using input directory: {INPUT_DIR}",
-        flush=True
-    )
+    print(f"Using input directory: {INPUT_DIR}", flush=True)
 
-    if not REQUESTS_FILE.exists():
-
-        raise FileNotFoundError(
-            f"Missing input file: {REQUESTS_FILE}"
-        )
-
-    # Read transcription configuration.
-
+    # Read configuration
     config = (
-
-        json.loads(
-            CONFIG_FILE.read_text(
-                encoding="utf-8"
-            )
-        )
-
+        json.loads(CONFIG_FILE.read_text(encoding="utf-8"))
         if CONFIG_FILE.exists()
-
         else {}
-
     )
 
-    MODEL_NAME = config.get(
-        "model",
-        "small"
-    )
+    MODEL_NAME = config.get("model", "small")
 
     allowed_models = {
-
-        "base",
-
-        "small",
-
-        "medium",
-
-        "large-v3"
-
+        "base", "small", "medium", "large-v3"
     }
 
     if MODEL_NAME not in allowed_models:
-
         raise ValueError(
             f"Unsupported Whisper model: {MODEL_NAME}"
         )
 
-    # Read YouTube URLs.
+    # Read YouTube URLs
+    urls = []
 
-    with REQUESTS_FILE.open(
+    if REQUESTS_FILE.exists():
+        with REQUESTS_FILE.open(
+            newline="",
+            encoding="utf-8"
+        ) as f:
+            urls = [
+                row["url"].strip()
+                for row in csv.DictReader(f)
+                if row.get("url", "").strip()
+            ]
 
-        newline="",
+    # Detect direct audio files
+    audio_files = []
 
-        encoding="utf-8"
-
-    ) as f:
-
-        urls = [
-
-            row["url"].strip()
-
-            for row in csv.DictReader(f)
-
-            if row.get("url", "").strip()
-
-        ]
-
-    if not urls:
-
-        raise ValueError(
-            "No URLs found in requests.csv."
+    if AUDIO_INPUT_DIR.exists():
+        audio_files = sorted(
+            path
+            for path in AUDIO_INPUT_DIR.iterdir()
+            if valid_audio_file(path)
         )
 
-    if len(urls) > 20:
+    # Validate total inputs
+    total = len(urls) + len(audio_files)
 
+    if total == 0:
         raise ValueError(
-            "Maximum 20 URLs are allowed per run."
+            "No YouTube URLs or supported audio files found."
         )
 
-    print(
-        f"Total videos: {len(urls)}",
-        flush=True
-    )
+    if total > 20:
+        raise ValueError(
+            "Maximum 20 inputs are allowed per run."
+        )
 
-    print(
-        f"Selected model: {MODEL_NAME}",
-        flush=True
-    )
+    print(f"YouTube URLs: {len(urls)}")
+    print(f"Direct audio files: {len(audio_files)}")
+    print(f"Total inputs: {total}")
+    print(f"Selected model: {MODEL_NAME}")
 
-    # Create output directories.
-
-    AUDIO_DIR.mkdir(
-        parents=True,
-        exist_ok=True
-    )
-
-    OUTPUT_DIR.mkdir(
-        parents=True,
-        exist_ok=True
-    )
-
-    # Load Whisper model.
+    AUDIO_DIR.mkdir(parents=True, exist_ok=True)
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
     model = load_model(MODEL_NAME)
 
     results = []
 
+    # Combine both input types
+    jobs = [
+        (url, None) for url in urls
+    ] + [
+        ("", audio) for audio in audio_files
+    ]
+
     try:
 
-        cookie_path = prepare_cookies_file()
+        cookie_path = (
+            prepare_cookies_file()
+            if urls
+            else None
+        )
 
-        # Process each YouTube video.
-
-        for index, url in enumerate(
-            urls,
-            start=1
+        for index, (url, audio) in enumerate(
+            jobs, start=1
         ):
 
+            source = audio.name if audio else url
+
             print(
-                f"\n[{index}/{len(urls)}] "
-                f"Processing: {url}",
+                f"[{index}/{total}] Processing: {source}",
                 flush=True
             )
 
             try:
 
                 result = transcribe_one(
+                    model=model,
+                    url=url,
+                    index=index,
+                    cookie_path=cookie_path if audio is None else None,
+                    local_audio_path=audio
+                )
 
-                    model,
-
-                    url,
-
-                    index,
-
-                    cookie_path
-
+                result["input_type"] = (
+                    "audio" if audio else "youtube"
                 )
 
                 results.append(result)
@@ -932,90 +933,52 @@ def main():
 
             except Exception as exc:
 
-                print(
-                    f"Failed: {url}\n{exc}",
-                    flush=True
-                )
-
                 results.append({
-
                     "url": url,
-
+                    "source": source,
                     "status": "failed",
-
                     "error": str(exc)
-
                 })
 
                 traceback.print_exc()
 
     finally:
 
-        TEMP_COOKIES_FILE.unlink(
-            missing_ok=True
-        )
+        TEMP_COOKIES_FILE.unlink(missing_ok=True)
 
-    # ------------------------------------------------------
-    # Generate summary.json
-    # ------------------------------------------------------
-
+    # Generate summary
     summary_path = OUTPUT_DIR / "summary.json"
 
     summary_path.write_text(
-
         json.dumps(
-
             results,
-
             ensure_ascii=False,
-
             indent=2
-
         ),
-
         encoding="utf-8"
-
     )
 
     failed = sum(
-
-        1
-
-        for item in results
-
+        1 for item in results
         if item["status"] != "complete"
-
     )
 
     successful = len(results) - failed
 
-    print("\n" + "=" * 50)
-
-    print("TRANSCRIPTION SUMMARY")
-
     print("=" * 50)
-
-    print(f"Total videos: {len(results)}")
-
+    print("TRANSCRIPTION SUMMARY")
+    print("=" * 50)
+    print(f"Total inputs: {total}")
     print(f"Successful: {successful}")
-
     print(f"Failed: {failed}")
-
     print(f"Output directory: {OUTPUT_DIR}")
-
     print("=" * 50)
 
     if failed == len(results):
-
         raise RuntimeError(
-            "All video transcriptions failed. "
-            "Check summary.json and Kaggle logs."
+            "All transcriptions failed. Check summary.json."
         )
 
-
-# ==========================================================
-# 11. ENTRY POINT
-# ==========================================================
 
 if __name__ == "__main__":
 
