@@ -140,11 +140,24 @@ def dump_kaggle_output(kernel_ref: str, env: dict[str, str]) -> None:
     )
 
 def main():
+    global WORK, DATASET_DIR, ARTIFACTS
+
+    if os.environ.get("AUDIO_INPUT_PATH", "").strip():
+        WORK = ROOT / "private_test" / "orchestrator_work"
+        DATASET_DIR = WORK / "request_dataset"
+        ARTIFACTS = ROOT / "private_test" / "orchestrator_output"
+
     username = os.environ.get("KAGGLE_USERNAME", "").strip()
     key = os.environ.get("KAGGLE_KEY", "").strip()
     token = os.environ.get("KAGGLE_API_TOKEN", "").strip()
 
-    if not username or (not key and not token):
+    prepare_only = (
+        os.environ.get("PREPARE_ONLY", "0") == "1"
+    )
+
+    if not prepare_only and (
+        not username or (not key and not token)
+    ):
         raise SystemExit(
             "Missing Kaggle credentials. Add KAGGLE_USERNAME and KAGGLE_KEY "
             "(or KAGGLE_API_TOKEN) to GitHub repository Actions secrets."
@@ -152,12 +165,61 @@ def main():
 
     raw_urls = os.environ.get("YOUTUBE_URLS", "")
     urls = [line.strip() for line in raw_urls.splitlines() if line.strip()]
-    if not urls:
-        raise SystemExit("No YouTube URLs were supplied.")
+    raw_audio = os.environ.get(
+        "AUDIO_INPUT_PATH", ""
+    ).strip()
 
-    max_count = 20
-    if len(urls) > max_count:
-        raise SystemExit(f"Maximum {max_count} URLs per run. Received {len(urls)}.")
+    audio_files = []
+
+    supported_formats = {
+        ".mp3", ".wav", ".m4a",
+        ".flac", ".ogg", ".webm"
+    }
+
+    if raw_audio:
+
+        audio_path = Path(raw_audio).resolve()
+
+        if audio_path.is_file():
+            audio_files = [audio_path]
+
+        elif audio_path.is_dir():
+            audio_files = sorted(
+                p for p in audio_path.iterdir()
+                if p.is_file()
+                and p.suffix.lower() in supported_formats
+            )
+
+        else:
+            raise SystemExit("Audio input path not found.")
+
+        if not audio_files:
+            raise SystemExit("No audio files found.")
+
+        for audio in audio_files:
+            if (
+                audio.suffix.lower() not in supported_formats
+                or audio.stat().st_size == 0
+            ):
+                raise SystemExit("Invalid audio input file.")
+
+    if urls and audio_files:
+        raise SystemExit(
+            "Use either YouTube URLs or direct audio files."
+        )
+
+    total = len(urls) + len(audio_files)
+
+    if total == 0:
+        raise SystemExit("No input supplied.")
+
+    if total > 20:
+        raise SystemExit("Maximum 20 inputs allowed.")
+
+    audio_mode = bool(audio_files)
+
+    print(f"YouTube URLs: {len(urls)}")
+    print(f"Direct audio files: {len(audio_files)}")
 
     model = os.environ.get("WHISPER_MODEL", "small").strip()
     allowed_models = {"base", "small", "medium", "large-v3"}
@@ -183,8 +245,37 @@ def main():
         os.environ.get("KAGGLE_KERNEL_SLUG", "youtube-transcriber"),
         "youtube-transcriber"
     )
+    if audio_mode:
+        dataset_slug = "private-audio-transcription-requests"
+        kernel_slug = "private-audio-transcriber"
+
+        if not prepare_only:
+            raise SystemExit(
+                "Cloud audio upload is disabled pending privacy verification."
+            )
+
+    if prepare_only and not username:
+        username = "local-test"
+
     dataset_ref = f"{username}/{dataset_slug}"
     kernel_ref = f"{username}/{kernel_slug}"
+
+    # Protect source audio from directory cleanup.
+    if audio_mode:
+        cleanup_dirs = [
+            WORK.resolve(),
+            ARTIFACTS.resolve()
+        ]
+
+        for audio in audio_files:
+            source = audio.resolve()
+
+            for directory in cleanup_dirs:
+                if source.is_relative_to(directory):
+                    raise SystemExit(
+                        "Audio input cannot be inside "
+                        "a temporary working or output directory."
+                    )
 
     shutil.rmtree(WORK, ignore_errors=True)
     shutil.rmtree(ARTIFACTS, ignore_errors=True)
@@ -202,10 +293,28 @@ def main():
         encoding="utf-8"
     )
 
-    cookies_text = resolve_cookies_text(
-        os.environ.get("YT_COOKIES_B64", "").strip(),
-        os.environ.get("YT_COOKIES", "").strip(),
-    )
+    if audio_mode:
+
+        audio_dir = DATASET_DIR / "audio"
+        audio_dir.mkdir(parents=True, exist_ok=True)
+
+        for index, audio in enumerate(audio_files, start=1):
+
+            target = audio_dir / (
+                f"audio_{index}{audio.suffix.lower()}"
+            )
+
+            shutil.copy2(audio, target)
+
+        print("Audio dataset prepared successfully.")
+
+    cookies_text = None
+
+    if not audio_mode and not prepare_only:
+        cookies_text = resolve_cookies_text(
+            os.environ.get("YT_COOKIES_B64", "").strip(),
+            os.environ.get("YT_COOKIES", "").strip(),
+        )
     cookies_file = DATASET_DIR / "cookies.txt"
     if cookies_text:
         cookies_file.write_text(cookies_text, encoding="utf-8")
@@ -223,6 +332,14 @@ def main():
     )
 
     # Kaggle CLI 2.x supports KAGGLE_API_TOKEN (KGAT_...) and legacy KAGGLE_USERNAME + KAGGLE_KEY.
+    if prepare_only:
+
+        print("Local dataset preparation completed.")
+        print(f"Dataset directory: {DATASET_DIR}")
+        print("No files uploaded to Kaggle.")
+
+        return
+
     env = build_kaggle_env(username, key, token)
     run(["kaggle", "--version"], env=env, timeout=60)
 
@@ -370,6 +487,7 @@ def main():
             "model": model,
             "accelerator": accelerator,
             "url_count": len(urls),
+            "audio_count": len(audio_files),
             "status": "complete"
         }, indent=2),
         encoding="utf-8"
