@@ -1,0 +1,74 @@
+name: M3 - Automated Testing
+
+on:
+  push:
+    branches:
+      - feature/secure-private-transcription
+
+  pull_request:
+    branches:
+      - main
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Validate Transcription Pipeline
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    defaults:
+      run:
+        working-directory: M3-FindTopics
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Verify FFmpeg and FFprobe
+        run: |
+          ffmpeg -version
+          ffprobe -version
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Validate project files
+        run: |
+          test -f kaggle/kernel.py
+          test -f scripts/orchestrator.py
+
+      - name: Validate Python syntax
+        run: |
+          python -m py_compile kaggle/kernel.py
+          python -m py_compile scripts/orchestrator.py
+
+      - name: Verify private files are not tracked
+        run: |
+          if [ -n "$(git ls-files private_test/)" ]; then
+            echo "ERROR: Private test files are tracked."
+            exit 1
+          fi
+
+          echo "No tracked files in private_test/"
+      - name: Run automated unit tests
+        run: python -m unittest discover -s tests -v
+
+      - name: Testing summary
+        run: |
+          echo "All CI validation checks passed."
